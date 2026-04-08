@@ -1,0 +1,43 @@
+server:
+  port: 0
+
+exchange:
+  instruments:
+    - name: BTCUSD
+      base-currency: BTC
+      quote-currency: USD
+      min-quantity: "0.0001"
+      max-quantity: "100"
+      quantity-step: "0.0001"
+      min-price: "0.01"
+      max-price: "1000000"
+      price-step: "0.01"
+    - name: ETHUSD
+      base-currency: ETH
+      quote-currency: USD
+      min-quantity: "0.001"
+      max-quantity: "5000"
+      quantity-step: "0.001"
+      min-price: "0.01"
+      max-price: "100000"
+      price-step: "0.01"
+    - name: ETHBTC
+      base-currency: ETH
+      quote-currency: BTC
+      min-quantity: "0.001"
+      max-quantity: "5000"
+      quantity-step: "0.001"
+      min-price: "0.000001"
+      max-price: "10"
+      price-step: "0.000001"
+
+  initial-balances:
+    BTC: "10"
+    ETH: "100"
+    USD: "1000000"
+
+  order-book-depth: 10
+
+logging:
+  level:
+    com.b2c2.exchange: DEBUG
