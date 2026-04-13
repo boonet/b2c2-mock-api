@@ -1,134 +1,74 @@
 # B2C2 Mock Crypto Exchange
 
-A lightweight mock cryptocurrency exchange with REST and WebSocket APIs, paired with a comprehensive
-Java integration test suite. Built as a practical demonstration of exchange testing methodology for the
-Senior QA Engineer (Exchange & Funding) role at B2C2.
+A lightweight mock cryptocurrency exchange with REST and WebSocket APIs, and a suite of 71 Java-based automated integration tests.
 
-## Quick Start
+## Prerequisites
 
-### Prerequisites
+- Java 17+
+- Maven 3.8+
 
-- **Java 17+** (tested with OpenJDK 17)
-- **Maven 3.8+**
-
-### Build & Run Tests
+## Build & Run
 
 ```bash
-# Build the project and run all integration tests
+# Build and run all integration tests
 mvn clean verify
 
-# Run only the tests (skip packaging)
+# Run tests only
 mvn clean test
 
 # Run a specific test class
 mvn test -Dtest=OrderPlacementIntegrationTest
 
-# Start the mock exchange standalone (for manual exploration)
+# Start the mock exchange standalone
 mvn spring-boot:run
 ```
 
-The mock exchange starts on `http://localhost:8080` when run standalone.
-During tests, it runs on a random port with full state isolation.
+The standalone server starts on `http://localhost:8080`. Tests use a random port with full state isolation.
 
 ---
 
-## Architecture & Design Choices
+## Mock Exchange
 
-### Mock Exchange
+### Protocols
 
-The exchange is a Spring Boot 3.2 application implementing two protocols:
+| Protocol      | Endpoint                     | Purpose                                |
+|---------------|------------------------------|----------------------------------------|
+| REST          | `POST /api/v1/orders`        | Place order                            |
+| REST          | `GET /api/v1/orders/{id}`    | Get order by ID                        |
+| REST          | `GET /api/v1/orders`         | List orders (optional `?instrument=`)  |
+| REST          | `DELETE /api/v1/orders/{id}` | Cancel order                           |
+| REST          | `GET /api/v1/orders/{id}/trades` | Trades for an order                |
+| REST          | `GET /api/v1/balances`       | All balances                           |
+| REST          | `POST /api/v1/balances/deposit` | Deposit funds                       |
+| REST          | `GET /api/v1/orderbook/{instrument}` | Order book snapshot            |
+| REST          | `GET /api/v1/instruments`    | Available trading instruments          |
+| WebSocket     | `/ws/market-data`            | Real-time order book updates           |
+| WebSocket     | `/ws/order-updates`          | Real-time order lifecycle events       |
 
-| Protocol   | Endpoint                   | Purpose                                  |
-|------------|----------------------------|------------------------------------------|
-| **REST**   | `/api/v1/orders`           | Order placement, retrieval, cancellation |
-| **REST**   | `/api/v1/balances`         | Balance queries and deposits             |
-| **REST**   | `/api/v1/instruments`      | Available trading pair metadata          |
-| **REST**   | `/api/v1/orderbook/{inst}` | Point-in-time order book snapshot        |
-| **REST**   | `/api/v1/admin/reset`      | State reset for test isolation           |
-| **WebSocket** | `/ws/market-data`       | Real-time order book streaming           |
-| **WebSocket** | `/ws/order-updates`     | Real-time order lifecycle events         |
+REST was chosen for synchronous command operations (place, cancel, query) and WebSocket for asynchronous streaming (market data, execution reports), reflecting how production crypto exchanges expose their APIs.
 
-**Why REST + WebSocket?** Real-world crypto exchanges expose a REST API for synchronous operations
-(place/cancel orders, query balances) and a WebSocket feed for asynchronous market data and execution
-reports. This combination tests both request-response and event-driven integration patterns, which is
-representative of the B2C2 trading stack.
+### Exchange Functionalities
 
-### Core Components
+1. **Order placement and matching** — Supports limit and market orders. A price-time priority matching engine executes against seeded order book liquidity. Limit orders that don't cross the spread rest on the book. Market orders fill at the best available price.
 
-- **Matching Engine** — Price-time priority matching against seeded order book liquidity. Supports
-  limit and market orders with full and partial fills.
-- **Order Book Service** — Maintains sorted bid/ask trees per instrument, seeded with realistic
-  reference prices (BTC/USD ~65,000, ETH/USD ~3,200, ETH/BTC ~0.049).
-- **Balance Service** — Tracks available and reserved balances per currency with proper reservation
-  semantics (reserve on placement, settle on fill, release on cancellation).
-- **WebSocket Handlers** — Market data handler supports instrument-level subscribe/unsubscribe;
-  order-update handler broadcasts all order lifecycle events to connected clients.
+2. **Order lifecycle management** — Orders transition through `NEW` -> `PARTIALLY_FILLED` -> `FILLED` or `CANCELLED`. Cancellation releases reserved funds and removes resting liquidity from the book.
 
-### Trading Instruments
+3. **Balance management** — Reserve-on-placement, settle-on-fill, release-on-cancellation. Buy orders reserve quote currency; sell orders reserve base currency. Insufficient balance is rejected before the order enters the book.
 
-| Instrument | Base | Quote | Min Qty  | Max Qty |
-|------------|------|-------|----------|---------|
-| BTCUSD     | BTC  | USD   | 0.0001   | 100     |
-| ETHUSD     | ETH  | USD   | 0.001    | 5000    |
-| ETHBTC     | ETH  | BTC   | 0.001    | 5000    |
+4. **Real-time streaming** — The market data WebSocket supports per-instrument subscribe/unsubscribe and pushes order book snapshots on every trade or cancellation. The order update WebSocket broadcasts every status change to all connected clients.
 
----
+### Instruments
 
-## Test Framework Structure
+| Instrument | Base | Quote | Min Qty | Max Qty | Price Step |
+|------------|------|-------|---------|---------|------------|
+| BTCUSD     | BTC  | USD   | 0.0001  | 100     | 0.01       |
+| ETHUSD     | ETH  | USD   | 0.001   | 5000    | 0.01       |
+| ETHBTC     | ETH  | BTC   | 0.001   | 5000    | 0.000001   |
 
-### Philosophy
+### API Examples
 
-Tests follow a **risk-based** approach prioritising scenarios with the highest financial impact:
-
-1. **Balance integrity** — Ensures no double-spending or phantom credits
-2. **Order lifecycle correctness** — NEW → FILLED / CANCELLED state machine
-3. **Matching accuracy** — Correct price determination and fill quantities
-4. **Concurrency safety** — Thread-safe under parallel order flow
-5. **Input validation** — Boundary and malformed-input rejection
-
-### Test Organisation
-
-```
-src/test/java/com/b2c2/exchange/
-├── integration/
-│   ├── BaseIntegrationTest.java                 # Common setup, helpers, state reset
-│   ├── OrderPlacementIntegrationTest.java        # Limit/market order placement
-│   ├── OrderCancellationIntegrationTest.java     # Cancellation + balance release
-│   ├── OrderMatchingIntegrationTest.java         # Matching engine, trades, book updates
-│   ├── BalanceManagementIntegrationTest.java     # Deposits, reservations, settlements
-│   ├── MarketDataWebSocketIntegrationTest.java   # WS subscription, book streaming
-│   ├── OrderUpdateWebSocketIntegrationTest.java  # WS order lifecycle events
-│   ├── EdgeCaseIntegrationTest.java              # Validation, boundaries, error paths
-│   └── ConcurrentOrderIntegrationTest.java       # Thread-safety, race conditions
-└── support/
-    ├── TestDataFactory.java                      # Centralised request payload builder
-    └── WebSocketTestClient.java                  # Async WS client with blocking helpers
-```
-
-### Test Isolation
-
-Every test resets the exchange state via `POST /api/v1/admin/reset` in `@BeforeEach`, guaranteeing:
-- Clean order book with fresh seeded liquidity
-- Reset balances to configured initial values
-- Empty order and trade stores
-
-### Key Libraries
-
-| Library        | Version | Role                                         |
-|----------------|---------|----------------------------------------------|
-| Spring Boot    | 3.2.5   | Application framework, embedded server       |
-| JUnit 5        | 5.10+   | Test lifecycle, nested classes, display names |
-| REST Assured   | 5.4.0   | Fluent HTTP assertions for REST endpoints    |
-| AssertJ        | 3.25+   | Rich assertions for WebSocket messages       |
-| Awaitility     | 4.2.1   | Available for async polling (if needed)      |
-| Spring WS Client | —     | WebSocket test client (via spring-websocket) |
-
----
-
-## REST API Reference
-
-### Place Order
-```
+**Place a limit buy order:**
+```json
 POST /api/v1/orders
 {
   "instrument": "BTCUSD",
@@ -136,77 +76,80 @@ POST /api/v1/orders
   "type": "LIMIT",
   "quantity": 1.0,
   "price": 65000.00,
-  "clientOrderId": "optional-client-id"
+  "clientOrderId": "my-order-001"
 }
 ```
 
-### Get Order
-```
-GET /api/v1/orders/{orderId}
-```
-
-### Cancel Order
-```
-DELETE /api/v1/orders/{orderId}
-```
-
-### Get Balances
-```
-GET /api/v1/balances
-GET /api/v1/balances/{currency}
-```
-
-### Deposit
-```
-POST /api/v1/balances/deposit
-{ "currency": "USD", "amount": 50000 }
-```
-
-### Order Book Snapshot
-```
-GET /api/v1/orderbook/BTCUSD
-```
-
-## WebSocket API Reference
-
-### Market Data (`ws://host:port/ws/market-data`)
-
-Subscribe:
+**Subscribe to market data (WebSocket):**
 ```json
 { "action": "subscribe", "instruments": ["BTCUSD", "ETHUSD"] }
 ```
 
-Receive:
+**Order book update received:**
 ```json
 { "type": "orderbook_update", "data": { "instrument": "BTCUSD", "bids": [...], "asks": [...] } }
 ```
 
-### Order Updates (`ws://host:port/ws/order-updates`)
+---
 
-Connect and receive order lifecycle events automatically:
-```json
-{ "type": "order_update", "data": { "orderId": "...", "status": "FILLED", ... } }
+## Integration Tests
+
+### Test Strategy
+
+Tests follow a risk-based approach, prioritising scenarios with the highest financial impact:
+
+1. **Balance integrity** — No double-spending or phantom credits
+2. **Order lifecycle correctness** — State machine transitions (NEW -> FILLED / CANCELLED)
+3. **Matching accuracy** — Correct fill quantities, trade generation, order book updates
+4. **Concurrency safety** — No over-reservation under parallel order flow
+5. **Input validation** — Boundary values, malformed requests, unknown instruments
+
+### Test Organisation
+
 ```
+src/test/java/com/b2c2/exchange/
+├── integration/
+│   ├── BaseIntegrationTest.java                  # Setup, helpers, state reset
+│   ├── OrderPlacementIntegrationTest.java         # 11 tests — limit/market, retrieval, filtering
+│   ├── OrderCancellationIntegrationTest.java      #  6 tests — cancel lifecycle, balance release
+│   ├── OrderMatchingIntegrationTest.java          #  8 tests — trades, book consumption, resting
+│   ├── BalanceManagementIntegrationTest.java      # 10 tests — deposits, reservations, settlement
+│   ├── MarketDataWebSocketIntegrationTest.java    #  7 tests — subscribe, book streaming, filtering
+│   ├── OrderUpdateWebSocketIntegrationTest.java   #  5 tests — order lifecycle events
+│   ├── EdgeCaseIntegrationTest.java               # 20 tests — validation, boundaries, invariants
+│   └── ConcurrentOrderIntegrationTest.java        #  4 tests — thread-safety, race conditions
+└── support/
+    ├── TestDataFactory.java                       # Request payload builder
+    └── WebSocketTestClient.java                   # Async WS client with blocking wait helpers
+```
+
+### Test Isolation
+
+Every test resets exchange state via `POST /api/v1/admin/reset` in `@BeforeEach`:
+- Fresh order book with seeded liquidity
+- Balances restored to initial configuration
+- All orders and trades cleared
+
+### Libraries
+
+| Library        | Version | Purpose                                      |
+|----------------|---------|----------------------------------------------|
+| Spring Boot    | 3.2.5   | Application framework, embedded server       |
+| JUnit 5        | 5.10+   | Test lifecycle, nested test classes           |
+| REST Assured   | 5.4.0   | Fluent HTTP assertions                       |
+| AssertJ        | 3.25+   | Rich assertions for WebSocket and numerics   |
+| Awaitility     | 4.2.1   | Async polling utilities                      |
 
 ---
 
-## Design Trade-offs & Rationale
+## Design Choices
 
-1. **In-memory state** — Chosen for speed and simplicity. A real exchange would use a persistent
-   store, but for integration testing an in-memory model provides fast reset and deterministic
-   behaviour.
+**In-memory state** — Fast reset and deterministic behaviour for testing. No external database required.
 
-2. **Pre-seeded order book** — Rather than requiring test setup to build both sides of the book,
-   the mock seeds realistic liquidity on startup. This lets tests focus on *trading behaviour*
-   rather than infrastructure setup.
+**Pre-seeded order book** — Realistic bid/ask liquidity seeded at startup (BTCUSD ~65,000, ETHUSD ~3,200, ETHBTC ~0.049) so tests focus on trading behaviour rather than setup.
 
-3. **Synchronous matching** — The matching engine runs synchronously within the REST request to
-   simplify assertions. A production system would likely use async event-driven matching, but
-   synchronous execution makes test outcomes deterministic.
+**Synchronous matching** — Matching runs within the REST request for deterministic assertions. A production system would use async event-driven matching.
 
-4. **Raw WebSocket over STOMP** — Crypto exchanges universally use raw WebSocket with JSON framing
-   rather than STOMP/SockJS. This choice reflects real-world protocol expectations.
+**Raw WebSocket** — JSON framing over raw WebSocket rather than STOMP/SockJS, reflecting real crypto exchange protocols.
 
-5. **Risk-based test prioritisation** — Tests are weighted towards financial correctness (balance
-   integrity, no double-spending) and state machine validity over cosmetic concerns, reflecting
-   the risk profile of a real exchange.
+**Risk-based test weighting** — Tests prioritise financial correctness and state machine integrity over cosmetic concerns.
